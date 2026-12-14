@@ -20,7 +20,7 @@ fn panel(filter: Value) -> (Panel, LayerId, LayerId) {
     let drawing = layer_id(&app, "Drawing");
     let guide = layer_id(&app, "Guide");
     let filter = super::patched(&app.ui.layer_filter, &filter).unwrap();
-    super::apply(&mut app, filter);
+    super::apply(&mut app, filter).unwrap();
     crate::theme::apply(app.ctx(), &crate::theme::AppTheme::pro());
     let mut h = Harness::builder()
         .with_context(app.ctx().clone())
