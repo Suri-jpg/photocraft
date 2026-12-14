@@ -6,6 +6,10 @@ use super::invoke::{panel_alias, proof_preset, workspace_id};
 use super::{DOCUMENT_ITEM, PhotocraftApp, Value};
 
 #[cfg(test)]
+#[path = "type_menu_editing_greyed_tests.rs"]
+mod type_menu_editing_greyed_tests;
+
+#[cfg(test)]
 #[path = "type_paste_lorem_greyed_tests.rs"]
 mod type_paste_lorem_greyed_tests;
 
@@ -89,6 +93,12 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {
     if crate::rasterize_prompt::filter_needs(app, id).is_some() {
         return true;
     }
+    // Grid, Guides and Show Extras Options… are not `view_cmds::handles` ids (#18528).
+    if id.starts_with("view.show.")
+        && let Some(e) = crate::view_cmds::is_enabled(app, id)
+    {
+        return e;
+    }
     // Rulers, Flip Horizontal, Pattern Preview, Extras and Pixel Aspect Ratio are greyed with no document open (#19551).
     if crate::view_cmds::needs_document(id) {
         return app.session.active().is_some();
@@ -103,6 +113,9 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {
     }
     if let Some(enabled) = crate::analysis::enabled(app, id) {
         return enabled;
+    }
+    if app.ui.text_edit.is_some() && matches!(id, "type.updateAllTextLayers" | "type.replaceAllMissingFonts" | "type.resolveMissingFonts") {
+        return false;
     }
     // The view command wrapper otherwise uses the engine's document-level availability.
     if id == "type.pasteLoremIpsum" {
@@ -120,6 +133,9 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {
     if let Some(e) = crate::crop_ui::is_enabled(app, id) {
         return e;
     }
+    if let Some(e) = crate::type_tool::edit_steps::is_enabled(app, id) {
+        return e;
+    }
     match id {
         "window.panel.activate" | "window.panel.layout" | "ui.dock" => true,
         "window.panel.group"
@@ -133,6 +149,7 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {
         | "window.panel.minimize"
         | "window.panel.iconic" => !app.workspaces.set.locked,
         "file.open" | "file.exit" | "file.clearRecent" | "file.removeRecent" | "help.about" | "help.systemInfo" | "edit.search" => true,
+        "help.checkForUpdates" => app.updates_rt.available(),
         i if i.starts_with("file.openRecent.") => true,
         i if i.starts_with(DOCUMENT_ITEM) => true,
         i if crate::links::url_for(i).is_some() => true,
@@ -154,7 +171,7 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {
         i if proof_preset(i).is_some() => app.session.active().is_some(),
         // "Custom…" is the full Proof Setup dialog.
         "view.proofSetup.custom" => app.session.active().is_some(),
-        "view.rulers" | "view.show.grid" | "view.show.guides" | "view.snap" | "view.lockGuides" => true,
+        "view.rulers" | "view.snap" | "view.lockGuides" => true,
         "view.editSelectedGuides" | "view.clearSelectedGuides" => crate::guide_select::selected(app).is_some(),
         "edit.cut" | "edit.copy" if app.ui.text_edit.is_some() => crate::type_tool::selected_range(app).is_some(),
         "edit.paste" | "select.all" if app.ui.text_edit.is_some() => true,
@@ -283,11 +300,9 @@ pub(super) fn checked(app: &PhotocraftApp, id: &str) -> Option<bool> {
         let free_controls = last.is_none() && crate::canvas::transform_controls_frame(app).is_some();
         return Some(last.is_some_and(|command| command == id) || (free_controls && id == "edit.freeTransform"));
     }
-    // Edit › Transform › Warp carries a check while the active layer is warped (a smart object
-    // with a stored warp, or a Warp box open), as the reference's does: picking it then edits
-    // that warp (#9798).
+    // Edit › Transform › Warp is checked while its Warp session is open (#18200).
     if id == "edit.transform.warp" {
-        return Some(crate::transform_tool::warps_active_layer(app));
+        return Some(app.ui.transform.as_ref().is_some_and(|t| t.session.warp().is_some()));
     }
     // Layer › Layer Style carries a check mark in front of each effect the active layer has (#14844).
     // Several instances of one kind are allowed, so an entry is checked while the layer holds at
@@ -372,7 +387,11 @@ pub(super) fn translated_menu_label(lang: crate::i18n::Lang, id: &str, label: &s
     if id == "file.export.quickExportAsPng"
         && let Some(fmt) = label.strip_prefix("Quick Export as ")
     {
-        return crate::i18n::tr_id(lang, id, "Quick Export as PNG").replace("PNG", fmt);
+        let (format, ellipsis) = fmt.strip_suffix('…').map_or((fmt, ""), |format| (format, "…"));
+        // The catalog key is shared with the version that exports without a dialog.
+        let mut translated = crate::i18n::tr_id(lang, id, "Quick Export as PNG").replace("PNG", format);
+        translated.push_str(ellipsis);
+        return translated;
     }
     if id == "window.arrange.newWindowForDocument"
         && let Some(name) = label.strip_prefix("New Window for ")
