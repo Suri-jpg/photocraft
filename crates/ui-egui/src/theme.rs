@@ -1003,8 +1003,14 @@ fn ui_fonts(ctx: &egui::Context, ui_language: &str) -> UiFonts<'static> {
 /// is saved in (`None`: not saved). It runs once, from `PhotocraftApp::setup_window` or
 /// `setup_context`, when the window or headless context is created.
 pub fn install_runtime(ctx: &egui::Context, frame: Option<craft::window::policy::Decision>, settings: Option<&std::path::Path>) {
+    install_runtime_with_pen(ctx, frame, settings, None);
+}
+
+/// [`install_runtime`] for a host that reads the pen itself (the Android shell): `host_pen` is the
+/// pen feed the runtime pairs with the pointer moves, in place of the desktop stylus feed.
+pub fn install_runtime_with_pen(ctx: &egui::Context, frame: Option<craft::window::policy::Decision>, settings: Option<&std::path::Path>, host_pen: Option<craft::ui::runtime::pen::PenSource>) {
     let fonts = ui_fonts(ctx, crate::i18n::current().code());
-    crate::app::framework::install(ctx, &fonts, frame, settings);
+    crate::app::framework::install(ctx, &fonts, frame, settings, host_pen);
     install_font_stack(ctx, &fonts);
 }
 

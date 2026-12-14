@@ -65,7 +65,7 @@ pub(crate) fn placement_store(settings: Option<&std::path::Path>) -> Option<Arc<
 /// the platform decides none) and the window placement store of the settings folder `settings`
 /// ([`placement_store`]), unless it is there already (`setup_window` again for the same context).
 /// Only `theme::install_runtime` calls it.
-pub(crate) fn install(ctx: &egui::Context, fonts: &UiFonts<'_>, frame: Option<Decision>, settings: Option<&std::path::Path>) {
+pub(crate) fn install(ctx: &egui::Context, fonts: &UiFonts<'_>, frame: Option<Decision>, settings: Option<&std::path::Path>, host_pen: Option<craft::ui::runtime::pen::PenSource>) {
     // The wheel zooms with the canvas's own keys and scrolls sideways with Shift or Command, as
     // PhotoCraft's input always has.
     let wheel = WheelModifiers::new(egui::Modifiers::NONE, egui::Modifiers::SHIFT | egui::Modifiers::COMMAND);
@@ -88,12 +88,18 @@ pub(crate) fn install(ctx: &egui::Context, fonts: &UiFonts<'_>, frame: Option<De
     }
     // The platform's pen readings: the app writes them into this feed, the runtime pairs them with the pointer moves.
     let pen = crate::stylus::StylusFeed::default();
-    spec = spec.pen(pen.source());
+    let host_driven = host_pen.is_some();
+    spec = spec.pen(match host_pen {
+        Some(source) => source,
+        None => pen.source(),
+    });
     // The icons the interface draws are registered before the runtime reads its first frame.
     crate::icons::register();
     match embed::install(ctx, spec, fonts) {
         Ok(_) => {
-            pen.keep_on(ctx);
+            if !host_driven {
+                pen.keep_on(ctx);
+            }
             #[cfg(test)]
             crate::testing::announce_modifiers(ctx);
         }
@@ -883,7 +889,7 @@ impl SectionStore for PrefSections {
 #[cfg(test)]
 pub(crate) fn close_path_frame(app: &mut PhotocraftApp, input: egui::RawInput) -> egui::FullOutput {
     let ctx = app.ctx().clone();
-    install(&ctx, &UiFonts::new(&craft::ui::fonts::I18nScripts), None, None);
+    install(&ctx, &UiFonts::new(&craft::ui::fonts::I18nScripts), None, None, None);
     ctx.run_ui(input, |ui| embed::logic(ui.ctx(), || crate::discard_ui::close_decision(app)))
 }
 

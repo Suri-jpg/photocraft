@@ -70,6 +70,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("oil-round-proof", Class::Testkit),
     // L7 apps and tooling
     ("photocraft", Class::Exempt),
+    ("android", Class::Exempt),
     ("cli", Class::Exempt),
     ("web", Class::Exempt),
     ("web-boot", Class::Exempt),

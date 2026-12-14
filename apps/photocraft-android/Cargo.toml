@@ -1,0 +1,39 @@
+[package]
+name = "photocraft-android"
+description = "PhotoCraft native Android tablet shell (eframe wgpu, stylus, SAF)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The JNI entry points need unsafe (the workspace forbids it), so this crate sets its own lints.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+
+[lib]
+name = "photocraft_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+photocraft-engine = { workspace = true }
+photocraft-ui-egui = { workspace = true }
+photocraft-io = { workspace = true }
+photocraft-doc = { workspace = true }
+craft = { workspace = true, features = ["ui", "keymap", "automation", "platform", "window"] }
+eframe = { workspace = true }
+egui = { workspace = true }
+egui_extras = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+log = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { workspace = true, default-features = false, features = ["default_fonts", "wgpu", "android-native-activity"] }
+winit = { version = "0.30", default-features = false, features = ["android-native-activity", "rwh_06"] }
+jni = { version = "0.21", default-features = false }
+android_logger = "0.15"
