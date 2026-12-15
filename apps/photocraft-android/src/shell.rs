@@ -2,6 +2,7 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use winit::platform::android::activity::{AndroidApp, AndroidAppWaker};
 use crate::files::AndroidFiles;
 use crate::jni_bridge::{self, JniSafBridge};
 use crate::stylus::{AndroidPointers, MotionBatch};
+use crate::touch_modifiers::TouchModifiersState;
 
 pub struct ShellHub {
     pointers: Mutex<AndroidPointers>,
@@ -23,6 +25,8 @@ pub struct ShellHub {
     ctx: Mutex<Option<egui::Context>>,
     waker: Mutex<Option<AndroidAppWaker>>,
     safe_area_px: Mutex<[f32; 4]>,
+    hardware_keyboard: AtomicBool,
+    pause_flush: AtomicBool,
 }
 
 static HUB: OnceLock<Arc<ShellHub>> = OnceLock::new();
@@ -37,6 +41,8 @@ pub fn hub() -> Arc<ShellHub> {
             ctx: Mutex::new(None),
             waker: Mutex::new(None),
             safe_area_px: Mutex::new([0.0; 4]),
+            hardware_keyboard: AtomicBool::new(false),
+            pause_flush: AtomicBool::new(false),
         })
     }))
 }
@@ -111,12 +117,32 @@ impl ShellHub {
         *self.safe_area_px.lock().unwrap_or_else(|e| e.into_inner()) = insets_px;
         self.wake();
     }
+
+    pub fn set_hardware_keyboard(&self, connected: bool) {
+        self.hardware_keyboard.store(connected, Ordering::Relaxed);
+        self.wake();
+    }
+
+    pub fn hardware_keyboard(&self) -> bool {
+        self.hardware_keyboard.load(Ordering::Relaxed)
+    }
+
+    pub fn request_pause_flush(&self) {
+        self.pause_flush.store(true, Ordering::Relaxed);
+        self.wake();
+    }
+
+    pub fn take_pause_flush(&self) -> bool {
+        self.pause_flush.swap(false, Ordering::Relaxed)
+    }
 }
 
 pub fn run_android(android_app: AndroidApp) -> Result<(), String> {
     let hub = hub();
     hub.set_waker(android_app.create_waker());
-    let config_dir = android_app.internal_data_path().map(|p| p.join("config"));
+    let data_root = android_app.internal_data_path();
+    let tm_prefs_path = data_root.as_ref().map(|p| p.join("touch_modifiers.cfg"));
+    let config_dir = data_root.map(|p| p.join("config"));
     let mut wgpu_options = WgpuConfiguration::default();
     if let WgpuSetup::CreateNew(create) = &mut wgpu_options.wgpu_setup {
         create.instance_descriptor.backends = eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL;
@@ -139,7 +165,12 @@ pub fn run_android(android_app: AndroidApp) -> Result<(), String> {
             hub.set_files(Arc::clone(&files));
             let services = build_services(files, Arc::clone(&hub), config_dir.as_deref());
             let app = PhotocraftApp::with_context(ctx.clone(), Session::new(), services);
-            Ok(Box::new(AndroidShell { app, hub: Arc::clone(&hub), ime_open: false }))
+            let mut touch_mods = TouchModifiersState::default();
+            if let Some(ref p) = tm_prefs_path {
+                touch_mods.load_prefs(p);
+            }
+            touch_mods.set_hardware_keyboard(hub.hardware_keyboard());
+            Ok(Box::new(AndroidShell { app, hub: Arc::clone(&hub), ime_open: false, touch_mods, tm_prefs_path }))
         }),
     )
     .map_err(|e| format!("eframe Android error: {e}"))
@@ -229,10 +260,17 @@ struct AndroidShell {
     app: Box<PhotocraftApp>,
     hub: Arc<ShellHub>,
     ime_open: bool,
+    touch_mods: TouchModifiersState,
+    tm_prefs_path: Option<PathBuf>,
 }
 
 impl eframe::App for AndroidShell {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.hub.take_pause_flush()
+            && let Some(ref p) = self.tm_prefs_path
+        {
+            self.touch_mods.save_prefs(p);
+        }
         eframe::App::logic(&mut self.app, ctx, frame);
     }
 
@@ -241,13 +279,52 @@ impl eframe::App for AndroidShell {
         let scale = if ppp.is_finite() && ppp > 0.0 { ppp } else { 1.0 };
         let [l, t, r, b] = *self.hub.safe_area_px.lock().unwrap_or_else(|e| e.into_inner());
         raw.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left: l / scale, top: t / scale, right: r / scale, bottom: b / scale }));
-        raw.events.append(&mut self.hub.pointers.lock().unwrap_or_else(|e| e.into_inner()).drain_events(scale));
+        let (mut ptr_events, radial_pos, ptr_haptics) = {
+            let mut p = self.hub.pointers.lock().unwrap_or_else(|e| e.into_inner());
+            let evs = p.drain_events(scale);
+            let rad = p.take_radial_trigger();
+            let haps = p.take_haptics();
+            (evs, rad, haps)
+        };
+        raw.events.append(&mut ptr_events);
+        if let Some(pos) = radial_pos {
+            self.touch_mods.toggle_radial(pos);
+        }
+        for kind in ptr_haptics {
+            jni_bridge::perform_haptic(kind);
+        }
         raw.events.append(&mut self.hub.ime_events.lock().unwrap_or_else(|e| e.into_inner()));
+        self.touch_mods.set_hardware_keyboard(self.hub.hardware_keyboard());
+        self.touch_mods.apply_to_raw_input(raw);
         eframe::App::raw_input_hook(&mut self.app, ctx, raw);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let narrow = ui.ctx().content_rect().width() < 860.0;
+        self.touch_mods.compact = narrow;
+        ui.ctx().all_styles_mut(|s| {
+            s.interaction.selectable_labels = false;
+            s.interaction.resize_grab_radius_side = 12.0;
+            s.interaction.resize_grab_radius_corner = 16.0;
+            s.spacing.interact_size.y = s.spacing.interact_size.y.max(if narrow { 25.0 } else { 28.0 });
+            s.spacing.scroll.bar_width = if narrow { 10.0 } else { 12.0 };
+            s.spacing.scroll.floating_width = if narrow { 8.0 } else { 10.0 };
+        });
+        self.touch_mods.show_docked(ui);
         eframe::App::ui(&mut self.app, ui, frame);
+        self.touch_mods.show_overlay(ui.ctx());
+        for kind in self.touch_mods.take_haptics() {
+            jni_bridge::perform_haptic(kind);
+        }
+        if self.touch_mods.font_folder_requested {
+            self.touch_mods.font_folder_requested = false;
+            jni_bridge::open_shared_fonts_picker();
+        }
+        if self.touch_mods.dirty
+            && let Some(ref p) = self.tm_prefs_path
+        {
+            self.touch_mods.save_prefs(p);
+        }
         let (wants_ime, copied) = ui.ctx().output(|o| {
             let copied = o.commands.iter().find_map(|cmd| match cmd {
                 egui::OutputCommand::CopyText(text) => Some(text.clone()),
