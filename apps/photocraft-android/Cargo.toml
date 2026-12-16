@@ -23,6 +23,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 photocraft-engine = { workspace = true }
+photocraft-text = { workspace = true }
 photocraft-ui-egui = { workspace = true }
 photocraft-io = { workspace = true }
 photocraft-doc = { workspace = true }

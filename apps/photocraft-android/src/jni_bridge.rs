@@ -322,3 +322,14 @@ pub extern "system" fn Java_ai_storyteller_photocraft_PhotoCraftActivity_nativeO
 ) {
     shell::hub().request_pause_flush();
 }
+
+// SAFETY: Called by `PhotoCraftActivity` via JNI after shared fonts finish mirroring to disk.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_storyteller_photocraft_PhotoCraftActivity_nativeOnFontsSynced(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    _paths: JObjectArray<'_>,
+) {
+    photocraft_text::fonts::catalog_activated();
+    shell::hub().wake();
+}

@@ -310,9 +310,10 @@ impl eframe::App for AndroidShell {
             s.spacing.scroll.bar_width = if narrow { 10.0 } else { 12.0 };
             s.spacing.scroll.floating_width = if narrow { 8.0 } else { 10.0 };
         });
-        self.touch_mods.show_docked(ui);
-        eframe::App::ui(&mut self.app, ui, frame);
-        self.touch_mods.show_overlay(ui.ctx());
+        let remaining = self.touch_mods.show_docked(ui, ui.max_rect());
+        let mut app_ui = ui.new_child(egui::UiBuilder::new().max_rect(remaining).id_salt("pc_app_body"));
+        eframe::App::ui(&mut self.app, &mut app_ui, frame);
+        self.touch_mods.show_overlay(ui.ctx(), ui.visuals());
         for kind in self.touch_mods.take_haptics() {
             jni_bridge::perform_haptic(kind);
         }
