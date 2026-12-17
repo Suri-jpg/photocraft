@@ -418,3 +418,11 @@ fn android_key_to_egui(code: i32) -> Option<Key> {
         _ => None,
     }
 }
+
+fn function_key(offset: u8) -> Option<Key> {
+    const FKEYS: [Key; 12] = [
+        Key::F1, Key::F2, Key::F3, Key::F4, Key::F5, Key::F6,
+        Key::F7, Key::F8, Key::F9, Key::F10, Key::F11, Key::F12,
+    ];
+    FKEYS.get(offset as usize).copied()
+}
