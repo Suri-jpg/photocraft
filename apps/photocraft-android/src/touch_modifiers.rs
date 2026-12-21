@@ -825,12 +825,7 @@ fn show_craft_link_popover(state: &mut TouchModifiersState, ctx: &egui::Context,
                     ("Enviar → EffectCraft", 4, false),
                     ("Enviar → FilmCraft", 5, false),
                     ("Enviar → VectorCraft", 6, false),
-                    ("Enviar → PhotoCraft", 7, false),
                 ] {
-                    if code == 4 && "photocraft" == "effectcraft" { continue; }
-                    if code == 5 && "photocraft" == "filmcraft" { continue; }
-                    if code == 6 && "photocraft" == "vectorcraft" { continue; }
-                    if code == 7 && "photocraft" == "photocraft" { continue; }
                     if link_menu_btn(ui, label, vec2(w - 24.0, 26.0), accent) {
                         picked = Some(code);
                         close = true;
